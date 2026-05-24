@@ -1,0 +1,1618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MotionForge AI — Motion Asset Compiler</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@300;400;600;700&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-void: #020810;
+    --bg-panel: #040d1a;
+    --bg-surface: #071526;
+    --bg-raised: #0a1e35;
+    --cyan: #00f5ff;
+    --cyan-dim: #00b8c4;
+    --cyan-ghost: rgba(0,245,255,0.08);
+    --green: #00ff88;
+    --green-dim: #00c467;
+    --green-ghost: rgba(0,255,136,0.07);
+    --amber: #ffaa00;
+    --amber-ghost: rgba(255,170,0,0.08);
+    --red: #ff3366;
+    --text-primary: #c8e8f8;
+    --text-secondary: #5a8aaa;
+    --text-dim: #2a4a6a;
+    --border: rgba(0,245,255,0.12);
+    --border-bright: rgba(0,245,255,0.35);
+    --grid-line: rgba(0,180,220,0.06);
+    --scan-line: rgba(0,245,255,0.03);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: var(--bg-void);
+    color: var(--text-primary);
+    font-family: 'Rajdhani', sans-serif;
+    overflow: hidden;
+  }
+
+  /* ── Blueprint grid background ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0; z-index: 0;
+    background-image:
+      linear-gradient(var(--grid-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(rgba(0,180,220,0.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(0,180,220,0.025) 1px, transparent 1px);
+    background-size: 80px 80px, 80px 80px, 20px 20px, 20px 20px;
+    pointer-events: none;
+  }
+
+  /* Scanline vignette */
+  body::after {
+    content: '';
+    position: fixed; inset: 0; z-index: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      var(--scan-line) 2px,
+      var(--scan-line) 4px
+    );
+    pointer-events: none;
+  }
+
+  /* ── App Shell ── */
+  #app {
+    position: relative; z-index: 1;
+    display: grid;
+    grid-template-rows: 56px 1fr;
+    height: 100vh;
+  }
+
+  /* ── Topbar ── */
+  #topbar {
+    display: flex; align-items: center; gap: 20px;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(4,13,26,0.9);
+    backdrop-filter: blur(12px);
+    position: relative;
+  }
+  #topbar::after {
+    content: '';
+    position: absolute; bottom: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+    opacity: 0.4;
+  }
+
+  .logo {
+    font-family: 'Orbitron', monospace;
+    font-size: 16px; font-weight: 900;
+    letter-spacing: 3px;
+    color: var(--cyan);
+    text-shadow: 0 0 20px rgba(0,245,255,0.6);
+    text-transform: uppercase;
+  }
+  .logo span { color: var(--green); }
+
+  .topbar-pill {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px;
+    padding: 3px 10px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    color: var(--text-secondary);
+    letter-spacing: 2px;
+    background: var(--cyan-ghost);
+  }
+
+  .topbar-status {
+    margin-left: auto;
+    display: flex; align-items: center; gap: 16px;
+  }
+  .status-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 10px var(--green);
+    animation: pulse-dot 2s ease-in-out infinite;
+  }
+  @keyframes pulse-dot {
+    0%,100% { opacity:1; box-shadow: 0 0 8px var(--green); }
+    50% { opacity:0.4; box-shadow: 0 0 2px var(--green); }
+  }
+  .status-text {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px; color: var(--text-secondary); letter-spacing: 2px;
+  }
+  #clock {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px; color: var(--cyan-dim); letter-spacing: 1px;
+  }
+
+  /* ── Main 3-Column Layout ── */
+  #workspace {
+    display: grid;
+    grid-template-columns: 340px 1fr 380px;
+    gap: 0;
+    overflow: hidden;
+  }
+
+  /* ── Panel Base ── */
+  .panel {
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+  .panel:last-child { border-right: none; }
+
+  .panel-header {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(7,21,38,0.8);
+    flex-shrink: 0;
+  }
+  .panel-tag {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9px; letter-spacing: 3px; text-transform: uppercase;
+    color: var(--text-dim);
+  }
+  .panel-title {
+    font-family: 'Orbitron', monospace;
+    font-size: 11px; font-weight: 700; letter-spacing: 2px;
+    color: var(--cyan-dim);
+  }
+  .panel-indicator {
+    margin-left: auto;
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--text-dim);
+  }
+  .panel-indicator.active { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .panel-indicator.busy { background: var(--amber); box-shadow: 0 0 8px var(--amber); animation: pulse-dot 0.6s ease-in-out infinite; }
+
+  /* ══ COLUMN 1: PROMPT WORKSPACE ══ */
+  #col-prompt {
+    background: var(--bg-panel);
+  }
+  .prompt-body { padding: 18px; flex: 1; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+
+  .field-label {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9px; letter-spacing: 3px; color: var(--text-dim);
+    margin-bottom: 6px; display: block;
+  }
+
+  #prompt-input {
+    width: 100%; flex: 1; min-height: 160px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--text-primary);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px; line-height: 1.7;
+    padding: 14px;
+    resize: none;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    letter-spacing: 0.5px;
+  }
+  #prompt-input::placeholder { color: var(--text-dim); font-style: italic; }
+  #prompt-input:focus {
+    border-color: var(--cyan-dim);
+    box-shadow: 0 0 0 1px rgba(0,245,255,0.1), inset 0 0 20px rgba(0,245,255,0.03);
+  }
+
+  /* Quick prompt chips */
+  .prompt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9px; letter-spacing: 1.5px;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .chip:hover {
+    border-color: var(--cyan-dim);
+    color: var(--cyan);
+    background: var(--cyan-ghost);
+  }
+
+  /* Params sliders */
+  .param-row { display: flex; flex-direction: column; gap: 6px; }
+  .param-header { display: flex; justify-content: space-between; align-items: center; }
+  .param-val {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px; color: var(--cyan);
+  }
+  input[type=range] {
+    -webkit-appearance: none; width: 100%; height: 2px;
+    background: var(--bg-raised);
+    border-radius: 1px; outline: none;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 8px var(--cyan);
+    cursor: pointer;
+  }
+
+  /* Compile button */
+  #btn-compile {
+    width: 100%; padding: 16px;
+    background: linear-gradient(135deg, rgba(0,245,255,0.1), rgba(0,255,136,0.06));
+    border: 1px solid var(--cyan-dim);
+    border-radius: 3px;
+    color: var(--cyan);
+    font-family: 'Orbitron', monospace;
+    font-size: 12px; font-weight: 700; letter-spacing: 4px;
+    text-transform: uppercase;
+    cursor: pointer;
+    position: relative; overflow: hidden;
+    transition: all 0.2s;
+    flex-shrink: 0;
+  }
+  #btn-compile::before {
+    content: '';
+    position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(0,245,255,0.12), transparent);
+    transform: translateX(-100%);
+    transition: transform 0.4s;
+  }
+  #btn-compile:hover::before { transform: translateX(100%); }
+  #btn-compile:hover {
+    background: linear-gradient(135deg, rgba(0,245,255,0.2), rgba(0,255,136,0.12));
+    box-shadow: 0 0 20px rgba(0,245,255,0.2), inset 0 0 20px rgba(0,245,255,0.05);
+    text-shadow: 0 0 12px var(--cyan);
+  }
+  #btn-compile:disabled {
+    opacity: 0.5; cursor: not-allowed;
+    border-color: var(--text-dim); color: var(--text-dim);
+  }
+  #btn-compile:disabled::before { display: none; }
+
+  .btn-icon { margin-right: 8px; }
+
+  /* Compile footer bar */
+  .compile-section {
+    padding: 14px 18px;
+    border-top: 1px solid var(--border);
+    background: rgba(2,8,16,0.6);
+    display: flex; flex-direction: column; gap: 10px;
+    flex-shrink: 0;
+  }
+  #compile-log {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9px; letter-spacing: 1px;
+    color: var(--text-dim); line-height: 1.6;
+    min-height: 32px;
+  }
+  .log-line { color: var(--green-dim); }
+  .log-line.warn { color: var(--amber); }
+  .log-line.err { color: var(--red); }
+
+  /* ══ COLUMN 2: CANVAS VIEWPORT ══ */
+  #col-canvas {
+    background: var(--bg-void);
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+  }
+
+  .canvas-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(4,13,26,0.9);
+    flex-shrink: 0;
+  }
+  .canvas-coords {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9px; letter-spacing: 2px; color: var(--text-dim);
+  }
+  .canvas-mode {
+    display: flex; gap: 4px;
+  }
+  .mode-btn {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9px; letter-spacing: 1px;
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    background: transparent; color: var(--text-dim);
+    cursor: pointer; border-radius: 2px;
+    transition: all 0.15s;
+  }
+  .mode-btn.active { border-color: var(--cyan-dim); color: var(--cyan); background: var(--cyan-ghost); }
+
+  .canvas-wrap {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    padding: 24px; position: relative; overflow: hidden;
+  }
+
+  /* Canvas Viewport */
+  #viewport {
+    width: 100%; max-width: 500px; aspect-ratio: 1;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    position: relative; overflow: hidden;
+    box-shadow: 0 0 40px rgba(0,0,0,0.8), inset 0 0 60px rgba(0,10,20,0.5);
+  }
+
+  /* Corner brackets */
+  #viewport::before, #viewport::after {
+    content: '';
+    position: absolute; width: 20px; height: 20px;
+    border-color: var(--cyan-dim); border-style: solid;
+    z-index: 5;
+  }
+  #viewport::before { top: 8px; left: 8px; border-width: 1px 0 0 1px; }
+  #viewport::after  { bottom: 8px; right: 8px; border-width: 0 1px 1px 0; }
+
+  /* Crosshair */
+  #crosshair {
+    position: absolute; inset: 0; pointer-events: none; z-index: 2;
+  }
+  .ch-h, .ch-v {
+    position: absolute; background: rgba(0,245,255,0.08);
+  }
+  .ch-h { left: 0; right: 0; top: 50%; height: 1px; }
+  .ch-v { top: 0; bottom: 0; left: 50%; width: 1px; }
+  .ch-circle {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%,-50%);
+    width: 20px; height: 20px; border-radius: 50%;
+    border: 1px solid rgba(0,245,255,0.2);
+  }
+  .ch-label {
+    position: absolute;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 8px; color: rgba(0,245,255,0.3); letter-spacing: 1px;
+  }
+  .ch-label.tl { top: 10px; left: 10px; }
+  .ch-label.tr { top: 10px; right: 10px; text-align: right; }
+  .ch-label.bl { bottom: 10px; left: 10px; }
+  .ch-label.br { bottom: 10px; right: 10px; text-align: right; }
+
+  /* Grid ticks */
+  .ch-tick-h, .ch-tick-v {
+    position: absolute; background: rgba(0,245,255,0.1);
+  }
+  .ch-tick-h { height: 1px; width: 6px; top: 50%; }
+  .ch-tick-v { width: 1px; height: 6px; left: 50%; }
+
+  /* Scanning overlay */
+  #scan-overlay {
+    position: absolute; inset: 0; z-index: 10;
+    display: none; pointer-events: none;
+  }
+  #scan-overlay.active { display: block; }
+  .scan-matrix {
+    position: absolute; inset: 0;
+    background:
+      repeating-linear-gradient(
+        0deg,
+        transparent 0px, transparent 3px,
+        rgba(0,245,255,0.04) 3px, rgba(0,245,255,0.04) 4px
+      );
+    animation: scan-move 0.08s steps(1) infinite;
+  }
+  @keyframes scan-move {
+    0%  { background-position: 0 0; }
+    100%{ background-position: 0 4px; }
+  }
+  .scan-bar {
+    position: absolute; left: 0; right: 0; height: 60px;
+    background: linear-gradient(180deg,
+      transparent,
+      rgba(0,245,255,0.08) 40%,
+      rgba(0,245,255,0.15) 50%,
+      rgba(0,245,255,0.08) 60%,
+      transparent
+    );
+    animation: scan-bar 1.2s linear infinite;
+    box-shadow: 0 0 20px rgba(0,245,255,0.1);
+  }
+  @keyframes scan-bar {
+    from { top: -60px; }
+    to   { top: 100%; }
+  }
+  .scan-text {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%,-50%);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px; letter-spacing: 4px;
+    color: rgba(0,245,255,0.6); text-align: center;
+    animation: flicker 0.15s steps(1) infinite;
+  }
+  @keyframes flicker {
+    0%,100% { opacity:1; } 50% { opacity:0.7; }
+  }
+
+  /* SVG display area */
+  #svg-display {
+    position: absolute; inset: 0; z-index: 3;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* Canvas bottom ruler */
+  .canvas-ruler {
+    flex-shrink: 0;
+    padding: 8px 18px;
+    border-top: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+    background: rgba(4,13,26,0.8);
+  }
+  .ruler-info {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9px; letter-spacing: 2px; color: var(--text-dim);
+  }
+  #asset-info { color: var(--green-dim); }
+
+  /* ══ COLUMN 3: CODE EDITOR ══ */
+  #col-code {
+    background: #020912;
+  }
+
+  .editor-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .tab {
+    padding: 10px 16px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px; letter-spacing: 2px;
+    color: var(--text-dim);
+    cursor: pointer; border-right: 1px solid var(--border);
+    transition: all 0.15s;
+  }
+  .tab.active { color: var(--cyan); background: var(--cyan-ghost); border-bottom: 1px solid var(--cyan); }
+  .tab:hover:not(.active) { color: var(--text-secondary); }
+
+  #code-editor {
+    flex: 1; overflow-y: auto; overflow-x: hidden;
+    padding: 16px;
+    position: relative;
+  }
+  #code-editor::-webkit-scrollbar { width: 4px; }
+  #code-editor::-webkit-scrollbar-track { background: transparent; }
+  #code-editor::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  #code-content {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px; line-height: 1.8;
+    white-space: pre; min-height: 100%;
+    counter-reset: line;
+  }
+
+  /* Syntax highlight classes */
+  .sy-tag    { color: #4ec9b0; }
+  .sy-attr   { color: #9cdcfe; }
+  .sy-val    { color: #ce9178; }
+  .sy-cmt    { color: #4a6a5a; font-style: italic; }
+  .sy-num    { color: #b5cea8; }
+  .sy-kw     { color: #569cd6; }
+  .sy-sel    { color: #d7ba7d; }
+  .sy-punc   { color: #5a8aaa; }
+
+  .code-line {
+    display: flex; align-items: flex-start;
+    padding: 0 4px; border-radius: 2px;
+    transition: background 0.1s;
+  }
+  .code-line:hover { background: rgba(0,245,255,0.03); }
+  .line-num {
+    color: var(--text-dim); min-width: 28px;
+    user-select: none; text-align: right;
+    margin-right: 16px; flex-shrink: 0;
+    font-size: 10px; padding-top: 1px;
+  }
+
+  /* Cursor blink */
+  .code-cursor {
+    display: inline-block; width: 7px; height: 13px;
+    background: var(--cyan); vertical-align: middle;
+    animation: blink 1s step-end infinite;
+    margin-left: 2px;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+  /* Editor footer */
+  .editor-footer {
+    flex-shrink: 0;
+    border-top: 1px solid var(--border);
+    padding: 12px 16px;
+    background: rgba(2,9,18,0.9);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .editor-stats {
+    display: flex; gap: 16px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9px; letter-spacing: 2px; color: var(--text-dim);
+  }
+  .stat-item span { color: var(--cyan-dim); }
+
+  #btn-export {
+    width: 100%; padding: 12px;
+    background: linear-gradient(135deg, rgba(0,255,136,0.08), rgba(0,245,255,0.05));
+    border: 1px solid rgba(0,255,136,0.3);
+    border-radius: 3px;
+    color: var(--green);
+    font-family: 'Orbitron', monospace;
+    font-size: 10px; font-weight: 700; letter-spacing: 3px;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all 0.2s; position: relative; overflow: hidden;
+    display: none;
+  }
+  #btn-export::before {
+    content: '';
+    position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(0,255,136,0.1), transparent);
+    transform: translateX(-100%);
+    transition: transform 0.4s;
+  }
+  #btn-export:hover::before { transform: translateX(100%); }
+  #btn-export:hover {
+    background: linear-gradient(135deg, rgba(0,255,136,0.15), rgba(0,245,255,0.08));
+    box-shadow: 0 0 16px rgba(0,255,136,0.2);
+    text-shadow: 0 0 10px var(--green);
+  }
+  #btn-export.visible { display: block; }
+
+  /* Empty state */
+  .empty-state {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    height: 100%; gap: 12px; opacity: 0.4;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px; letter-spacing: 3px; color: var(--text-dim);
+    text-align: center;
+  }
+  .empty-icon {
+    font-size: 32px; opacity: 0.3;
+    margin-bottom: 8px;
+  }
+
+  /* ── Built-in SVG Animations ── */
+  @keyframes bounce-up {
+    0%,100% { transform: translateY(0); }
+    50%      { transform: translateY(-18px); }
+  }
+  @keyframes pulse-glow {
+    0%,100% { filter: drop-shadow(0 0 6px currentColor); opacity:1; }
+    50%      { filter: drop-shadow(0 0 24px currentColor) drop-shadow(0 0 48px currentColor); opacity:0.85; }
+  }
+  @keyframes rotate-orbit {
+    from { transform: rotate(0deg); }
+    to   { transform: rotate(360deg); }
+  }
+  @keyframes dash-flow {
+    to { stroke-dashoffset: -100; }
+  }
+  @keyframes scale-pulse {
+    0%,100% { transform: scale(1); }
+    50%      { transform: scale(1.15); }
+  }
+  @keyframes wave-morph {
+    0%,100% { d: path("M 20 80 Q 80 20 160 80 Q 240 140 320 80"); }
+    50%      { d: path("M 20 80 Q 80 140 160 80 Q 240 20 320 80"); }
+  }
+  @keyframes hex-spin {
+    from { transform: rotate(0deg) scale(1); }
+    50%  { transform: rotate(180deg) scale(1.1); }
+    to   { transform: rotate(360deg) scale(1); }
+  }
+  @keyframes lightning-flash {
+    0%,100% { opacity:1; filter: drop-shadow(0 0 8px #ff0); }
+    25%     { opacity:0.3; }
+    75%     { opacity:0.7; filter: drop-shadow(0 0 20px #ff0); }
+  }
+  @keyframes spiral-grow {
+    from { stroke-dashoffset: 400; opacity: 0.4; }
+    to   { stroke-dashoffset: 0; opacity: 1; }
+  }
+  @keyframes fire-flicker {
+    0%,100% { transform: scaleY(1) skewX(0deg); filter: drop-shadow(0 0 12px #f60); }
+    33%     { transform: scaleY(1.08) skewX(-3deg); filter: drop-shadow(0 0 24px #f90); }
+    66%     { transform: scaleY(0.95) skewX(2deg); filter: drop-shadow(0 0 16px #f30); }
+  }
+  @keyframes float-diamond {
+    0%,100% { transform: translateY(0) rotate(45deg); }
+    50%      { transform: translateY(-20px) rotate(45deg); }
+  }
+  @keyframes neon-text-pulse {
+    0%,100% { filter: drop-shadow(0 0 4px #f0f) drop-shadow(0 0 12px #f0f); }
+    50%      { filter: drop-shadow(0 0 16px #f0f) drop-shadow(0 0 40px #f0f); }
+  }
+
+  /* ── Notification Toast ── */
+  #toast {
+    position: fixed; bottom: 24px; right: 24px;
+    background: var(--bg-raised);
+    border: 1px solid var(--green-dim);
+    border-radius: 3px;
+    padding: 12px 20px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px; letter-spacing: 2px;
+    color: var(--green);
+    opacity: 0; transform: translateY(8px);
+    transition: all 0.3s;
+    pointer-events: none; z-index: 100;
+    box-shadow: 0 0 20px rgba(0,255,136,0.15);
+  }
+  #toast.show { opacity: 1; transform: translateY(0); }
+
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ── TOPBAR ── -->
+  <header id="topbar">
+    <div class="logo">Motion<span>Forge</span> AI</div>
+    <div class="topbar-pill">SVG COMPILER v4.1.0</div>
+    <div class="topbar-pill">KERNEL: ANTHROPIC/RENDER</div>
+    <div class="topbar-status">
+      <div class="status-dot"></div>
+      <div class="status-text">ENGINE ONLINE</div>
+      <div id="clock">--:--:--</div>
+    </div>
+  </header>
+
+  <!-- ── 3-COLUMN WORKSPACE ── -->
+  <main id="workspace">
+
+    <!-- ══ COL 1: PROMPT ══ -->
+    <section class="panel" id="col-prompt">
+      <div class="panel-header">
+        <span class="panel-tag">// 01</span>
+        <span class="panel-title">PROMPT WORKSPACE</span>
+        <div class="panel-indicator active" id="ind-prompt"></div>
+      </div>
+
+      <div class="prompt-body">
+        <div>
+          <label class="field-label">// MOTION DESCRIPTOR</label>
+          <textarea id="prompt-input" rows="7" placeholder="Describe your animation asset...&#10;&#10;e.g. &quot;glowing emerald arrow pulsing upward&quot;&#10;e.g. &quot;rotating cyan hexagon with orbit trail&quot;&#10;e.g. &quot;electric bolt flickering gold&quot;"></textarea>
+        </div>
+
+        <div>
+          <label class="field-label">// QUICK PRESETS</label>
+          <div class="prompt-chips">
+            <div class="chip" onclick="setPrompt('glowing emerald arrow pulsing up')">↑ Emerald Arrow</div>
+            <div class="chip" onclick="setPrompt('rotating cyan hexagon with orbit ring')">⬡ Hex Orbit</div>
+            <div class="chip" onclick="setPrompt('electric gold lightning bolt flickering')">⚡ Lightning</div>
+            <div class="chip" onclick="setPrompt('magenta diamond floating and spinning')">◆ Float Diamond</div>
+            <div class="chip" onclick="setPrompt('neon fire flame flickering red orange')">🔥 Neon Fire</div>
+            <div class="chip" onclick="setPrompt('spiral energy vortex flowing teal')">↺ Spiral Vortex</div>
+            <div class="chip" onclick="setPrompt('pulsing blue circle with ripple rings')">◎ Pulse Ring</div>
+            <div class="chip" onclick="setPrompt('glowing star burst purple rotating')">★ Star Burst</div>
+          </div>
+        </div>
+
+        <div>
+          <label class="field-label">// RENDER PARAMS</label>
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div class="param-row">
+              <div class="param-header">
+                <span class="field-label" style="margin:0">ANIMATION SPEED</span>
+                <span class="param-val" id="val-speed">1.4s</span>
+              </div>
+              <input type="range" min="6" max="30" value="14" oninput="document.getElementById('val-speed').textContent=(this.value/10).toFixed(1)+'s'">
+            </div>
+            <div class="param-row">
+              <div class="param-header">
+                <span class="field-label" style="margin:0">GLOW INTENSITY</span>
+                <span class="param-val" id="val-glow">75%</span>
+              </div>
+              <input type="range" min="10" max="100" value="75" oninput="document.getElementById('val-glow').textContent=this.value+'%'">
+            </div>
+            <div class="param-row">
+              <div class="param-header">
+                <span class="field-label" style="margin:0">ASSET SCALE</span>
+                <span class="param-val" id="val-scale">1.0×</span>
+              </div>
+              <input type="range" min="5" max="20" value="10" oninput="document.getElementById('val-scale').textContent=(this.value/10).toFixed(1)+'×'">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="compile-section">
+        <div id="compile-log">
+          <div class="log-line">> SYSTEM READY. AWAITING INPUT...</div>
+        </div>
+        <button id="btn-compile" onclick="compile()">
+          <span class="btn-icon">◈</span> COMPILE MOTION ASSET
+        </button>
+      </div>
+    </section>
+
+    <!-- ══ COL 2: CANVAS ══ -->
+    <section class="panel" id="col-canvas" style="border-right:none">
+      <div class="canvas-header">
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="panel-tag">// 02</span>
+          <span class="panel-title">CANVAS VIEWPORT</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:16px">
+          <div class="canvas-coords" id="coords">X: 0.000 · Y: 0.000</div>
+          <div class="canvas-mode">
+            <button class="mode-btn active">PREVIEW</button>
+            <button class="mode-btn">GRID</button>
+            <button class="mode-btn">BBOX</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <!-- Extra decorative corner brackets -->
+        <div style="position:absolute;top:16px;left:16px;width:14px;height:14px;border-top:1px solid rgba(0,245,255,0.2);border-left:1px solid rgba(0,245,255,0.2)"></div>
+        <div style="position:absolute;top:16px;right:16px;width:14px;height:14px;border-top:1px solid rgba(0,245,255,0.2);border-right:1px solid rgba(0,245,255,0.2)"></div>
+        <div style="position:absolute;bottom:50px;left:16px;width:14px;height:14px;border-bottom:1px solid rgba(0,245,255,0.2);border-left:1px solid rgba(0,245,255,0.2)"></div>
+        <div style="position:absolute;bottom:50px;right:16px;width:14px;height:14px;border-bottom:1px solid rgba(0,245,255,0.2);border-right:1px solid rgba(0,245,255,0.2)"></div>
+
+        <div id="viewport">
+          <!-- Crosshair system -->
+          <div id="crosshair">
+            <div class="ch-h"></div>
+            <div class="ch-v"></div>
+            <div class="ch-circle"></div>
+            <div class="ch-label tl">0,0</div>
+            <div class="ch-label tr">500,0</div>
+            <div class="ch-label bl">0,500</div>
+            <div class="ch-label br">500,500</div>
+            <!-- H ticks -->
+            <div class="ch-tick-h" style="left:25%;margin-left:-3px"></div>
+            <div class="ch-tick-h" style="left:75%;margin-left:-3px"></div>
+            <!-- V ticks -->
+            <div class="ch-tick-v" style="top:25%;margin-top:-3px"></div>
+            <div class="ch-tick-v" style="top:75%;margin-top:-3px"></div>
+          </div>
+
+          <!-- Scan overlay -->
+          <div id="scan-overlay">
+            <div class="scan-matrix"></div>
+            <div class="scan-bar"></div>
+            <div class="scan-text">COMPILING MOTION ASSET<br><span style="font-size:9px;letter-spacing:6px;opacity:0.6">ANALYZING DESCRIPTOR...</span></div>
+          </div>
+
+          <!-- SVG Display -->
+          <div id="svg-display">
+            <div class="empty-state" id="empty-canvas">
+              <div class="empty-icon">◈</div>
+              <div>CANVAS EMPTY</div>
+              <div style="font-size:8px;opacity:0.6;margin-top:4px">COMPILE AN ASSET TO RENDER</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="canvas-ruler">
+        <div class="ruler-info">VIEWPORT: 500×500px</div>
+        <div class="ruler-info" id="asset-info">NO ASSET LOADED</div>
+        <div class="ruler-info">FORMAT: SVG 1.1</div>
+      </div>
+    </section>
+
+    <!-- ══ COL 3: CODE EDITOR ══ -->
+    <section class="panel" id="col-code" style="border-left:1px solid var(--border)">
+      <div class="editor-tabs">
+        <div class="tab active">OUTPUT.SVG</div>
+        <div class="tab">METADATA.JSON</div>
+        <div class="panel-indicator" id="ind-code" style="margin:auto 12px auto auto;width:6px;height:6px;border-radius:50%;background:var(--text-dim)"></div>
+      </div>
+
+      <div id="code-editor">
+        <div id="code-content">
+          <div class="empty-state" style="height:300px">
+            <div class="empty-icon" style="font-size:24px">{ }</div>
+            <div>AWAITING COMPILATION</div>
+            <div style="font-size:8px;opacity:0.5;margin-top:4px;letter-spacing:2px">OUTPUT WILL APPEAR HERE</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="editor-footer">
+        <div class="editor-stats">
+          <div>LINES: <span id="stat-lines">—</span></div>
+          <div>CHARS: <span id="stat-chars">—</span></div>
+          <div>FORMAT: <span style="color:var(--green-dim)">SVG 1.1</span></div>
+        </div>
+        <button id="btn-export" class="visible" style="display:none" onclick="exportAsset()">
+          ⬇ EXPORT PRODUCTION SVG/JSON
+        </button>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div id="toast"></div>
+
+<script>
+/* ══════════════════════════════════════════════
+   MOTIONFORGE AI — Core Engine
+══════════════════════════════════════════════ */
+
+// Clock
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    now.toTimeString().slice(0,8);
+}
+setInterval(updateClock, 1000); updateClock();
+
+// Mouse coords on canvas
+const viewport = document.getElementById('viewport');
+viewport.addEventListener('mousemove', e => {
+  const r = viewport.getBoundingClientRect();
+  const x = ((e.clientX - r.left) / r.width * 500).toFixed(1);
+  const y = ((e.clientY - r.top)  / r.height * 500).toFixed(1);
+  document.getElementById('coords').textContent = `X: ${x} · Y: ${y}`;
+});
+
+// Mode buttons
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+
+// Preset chips
+function setPrompt(text) {
+  document.getElementById('prompt-input').value = text;
+  document.getElementById('prompt-input').focus();
+}
+
+/* ── Asset Library ── */
+const ASSETS = {
+  arrow: {
+    match: ['arrow', 'pointer', 'chevron', 'up', 'direction'],
+    colors: { emerald: '#00ff88', cyan: '#00f5ff', gold: '#ffaa00', red: '#ff3366' },
+    defaultColor: '#00ff88',
+    label: 'ARROW_BOUNCE_v1',
+    buildSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <filter id="glow-f" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="${Math.round(glow/12)}" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <style>
+      .arrow-g { animation: bounce-up ${speed}s ease-in-out infinite, pulse-glow ${speed*0.8}s ease-in-out infinite; color: ${color}; }
+      @keyframes bounce-up { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-20px)} }
+      @keyframes pulse-glow { 0%,100%{filter:drop-shadow(0 0 6px ${color})} 50%{filter:drop-shadow(0 0 ${Math.round(glow/4)}px ${color}) drop-shadow(0 0 ${Math.round(glow/2)}px ${color})} }
+    </style>
+  </defs>
+  <g class="arrow-g" filter="url(#glow-f)">
+    <polygon points="100,20 145,90 120,90 120,180 80,180 80,90 55,90" fill="${color}" opacity="0.9"/>
+    <polygon points="100,20 145,90 120,90 120,180 80,180 80,90 55,90" fill="none" stroke="${color}" stroke-width="1.5" opacity="0.5"/>
+  </g>
+</svg>`,
+    rawSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <filter id="glow-f" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="${Math.round(glow/12)}" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <style>
+      .asset {
+        animation:
+          bounce ${speed}s ease-in-out infinite,
+          glow ${(speed*0.8).toFixed(1)}s ease-in-out infinite;
+      }
+      @keyframes bounce {
+        0%, 100% { transform: translateY(0px); }
+        50%       { transform: translateY(-20px); }
+      }
+      @keyframes glow {
+        0%, 100% {
+          filter: drop-shadow(0 0 6px ${color});
+        }
+        50% {
+          filter:
+            drop-shadow(0 0 ${Math.round(glow/4)}px ${color})
+            drop-shadow(0 0 ${Math.round(glow/2)}px ${color});
+        }
+      }
+    </style>
+  </defs>
+  <!-- Upward Arrow Asset -->
+  <g class="asset" filter="url(#glow-f)">
+    <polygon
+      points="100,20 145,90 120,90 120,180 80,180 80,90 55,90"
+      fill="${color}"
+      opacity="0.9"
+    />
+    <polygon
+      points="100,20 145,90 120,90 120,180 80,180 80,90 55,90"
+      fill="none"
+      stroke="${color}"
+      stroke-width="1.5"
+      opacity="0.5"
+    />
+  </g>
+</svg>`
+  },
+
+  hex: {
+    match: ['hex', 'hexagon', 'orbit', 'ring', 'rotate', 'spin', 'rotating'],
+    defaultColor: '#00f5ff',
+    label: 'HEX_ORBIT_v1',
+    buildSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <style>
+      .hex-core { animation: hex-spin ${speed}s linear infinite; transform-origin:100px 100px; }
+      .orbit-ring { animation: hex-spin ${speed*2}s linear infinite reverse; transform-origin:100px 100px; }
+      .orbit-dot { animation: hex-spin ${speed}s linear infinite; transform-origin:100px 100px; }
+      @keyframes hex-spin { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
+    </style>
+    <filter id="gf"><feGaussianBlur stdDeviation="${Math.round(glow/15)}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <g filter="url(#gf)">
+    <circle class="orbit-ring" cx="100" cy="100" r="70" fill="none" stroke="${color}" stroke-width="1" stroke-dasharray="8 6" opacity="0.4"/>
+    <circle class="orbit-dot" cx="170" cy="100" r="5" fill="${color}" opacity="0.9"/>
+    <circle cx="100" cy="100" r="72" fill="none" stroke="${color}" stroke-width="0.5" opacity="0.15"/>
+    <polygon class="hex-core" points="100,38 140,62 140,110 100,134 60,110 60,62" fill="${color}" fill-opacity="0.15" stroke="${color}" stroke-width="2"/>
+    <polygon class="hex-core" points="100,55 128,70 128,102 100,117 72,102 72,70" fill="${color}" fill-opacity="0.2" stroke="${color}" stroke-width="1" style="animation-direction:reverse"/>
+    <circle cx="100" cy="100" r="8" fill="${color}" opacity="0.9"/>
+  </g>
+</svg>`,
+    rawSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <filter id="gf" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="${Math.round(glow/15)}" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <style>
+      .hex-core {
+        transform-origin: 100px 100px;
+        animation: hex-spin ${speed}s linear infinite;
+      }
+      .orbit-ring {
+        transform-origin: 100px 100px;
+        animation: hex-spin ${speed * 2}s linear infinite reverse;
+      }
+      .orbit-dot {
+        transform-origin: 100px 100px;
+        animation: hex-spin ${speed}s linear infinite;
+      }
+      @keyframes hex-spin {
+        from { transform: rotate(0deg); }
+        to   { transform: rotate(360deg); }
+      }
+    </style>
+  </defs>
+  <!-- Hexagon Orbit Asset -->
+  <g filter="url(#gf)">
+    <circle class="orbit-ring" cx="100" cy="100" r="70"
+      fill="none" stroke="${color}" stroke-width="1"
+      stroke-dasharray="8 6" opacity="0.4"/>
+    <circle class="orbit-dot" cx="170" cy="100" r="5"
+      fill="${color}" opacity="0.9"/>
+    <polygon class="hex-core"
+      points="100,38 140,62 140,110 100,134 60,110 60,62"
+      fill="${color}" fill-opacity="0.15"
+      stroke="${color}" stroke-width="2"/>
+    <circle cx="100" cy="100" r="8"
+      fill="${color}" opacity="0.9"/>
+  </g>
+</svg>`
+  },
+
+  lightning: {
+    match: ['lightning', 'bolt', 'electric', 'thunder', 'flash', 'zap'],
+    defaultColor: '#ffdd00',
+    label: 'LIGHTNING_FLASH_v1',
+    buildSVG: (color, speed) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <style>
+      .bolt { animation: lflash ${(speed*0.5).toFixed(1)}s ease-in-out infinite; }
+      .bolt2 { animation: lflash ${(speed*0.5).toFixed(1)}s ease-in-out ${(speed*0.25).toFixed(1)}s infinite; opacity:0.4; }
+      @keyframes lflash { 0%,100%{opacity:1;filter:drop-shadow(0 0 8px ${color}) drop-shadow(0 0 20px ${color})} 30%{opacity:0.2;filter:none} 70%{opacity:0.8;filter:drop-shadow(0 0 30px ${color})} }
+    </style>
+  </defs>
+  <g>
+    <polygon class="bolt" points="120,15 80,100 108,100 80,185 140,90 112,90 140,15" fill="${color}" opacity="0.95"/>
+    <polygon class="bolt2" points="120,15 80,100 108,100 80,185 140,90 112,90 140,15" fill="white" opacity="0.3"/>
+  </g>
+</svg>`,
+    rawSVG: (color, speed) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <style>
+      .bolt {
+        animation: flash ${(speed * 0.5).toFixed(1)}s ease-in-out infinite;
+      }
+      @keyframes flash {
+        0%, 100% {
+          opacity: 1;
+          filter:
+            drop-shadow(0 0 8px ${color})
+            drop-shadow(0 0 20px ${color});
+        }
+        30% {
+          opacity: 0.2;
+          filter: none;
+        }
+        70% {
+          opacity: 0.8;
+          filter: drop-shadow(0 0 30px ${color});
+        }
+      }
+    </style>
+  </defs>
+  <!-- Lightning Bolt Asset -->
+  <polygon class="bolt"
+    points="120,15 80,100 108,100 80,185 140,90 112,90 140,15"
+    fill="${color}"
+    opacity="0.95"/>
+</svg>`
+  },
+
+  diamond: {
+    match: ['diamond', 'rhombus', 'float', 'floating', 'magenta', 'pink', 'gem'],
+    defaultColor: '#ff00cc',
+    label: 'FLOAT_DIAMOND_v1',
+    buildSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <style>
+      .gem { animation: fdiamond ${speed}s ease-in-out infinite, gpulse ${speed*0.9}s ease-in-out infinite; transform-origin:100px 100px; }
+      .gem-inner { animation: fdiamond ${speed}s ease-in-out infinite, hex-spin ${speed*3}s linear infinite; transform-origin:100px 100px; }
+      @keyframes fdiamond { 0%,100%{transform:translateY(0) rotate(45deg)} 50%{transform:translateY(-22px) rotate(45deg)} }
+      @keyframes gpulse { 0%,100%{filter:drop-shadow(0 0 8px ${color})} 50%{filter:drop-shadow(0 0 ${Math.round(glow/3)}px ${color}) drop-shadow(0 0 ${Math.round(glow/2)}px ${color})} }
+      @keyframes hex-spin { from{transform:translateY(0) rotate(45deg)} to{transform:translateY(0) rotate(405deg)} }
+    </style>
+  </defs>
+  <g>
+    <rect class="gem" x="65" y="65" width="70" height="70" rx="4" fill="${color}" fill-opacity="0.8" stroke="${color}" stroke-width="1.5"/>
+    <rect class="gem" x="78" y="78" width="44" height="44" rx="2" fill="none" stroke="white" stroke-width="1" stroke-dasharray="4 4" opacity="0.4"/>
+    <line x1="100" y1="100" x2="100" y2="100" stroke="${color}" stroke-width="0" opacity="0"/>
+  </g>
+</svg>`,
+    rawSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <style>
+      .gem {
+        transform-origin: 100px 100px;
+        animation:
+          float ${speed}s ease-in-out infinite,
+          glow ${(speed * 0.9).toFixed(1)}s ease-in-out infinite;
+      }
+      @keyframes float {
+        0%, 100% { transform: translateY(0px) rotate(45deg); }
+        50%       { transform: translateY(-22px) rotate(45deg); }
+      }
+      @keyframes glow {
+        0%, 100% {
+          filter: drop-shadow(0 0 8px ${color});
+        }
+        50% {
+          filter:
+            drop-shadow(0 0 ${Math.round(glow/3)}px ${color})
+            drop-shadow(0 0 ${Math.round(glow/2)}px ${color});
+        }
+      }
+    </style>
+  </defs>
+  <!-- Floating Diamond Asset -->
+  <rect class="gem" x="65" y="65" width="70" height="70" rx="4"
+    fill="${color}" fill-opacity="0.8"
+    stroke="${color}" stroke-width="1.5"/>
+  <rect class="gem" x="78" y="78" width="44" height="44" rx="2"
+    fill="none" stroke="white"
+    stroke-width="1" stroke-dasharray="4 4" opacity="0.4"/>
+</svg>`
+  },
+
+  fire: {
+    match: ['fire', 'flame', 'flicker', 'burn', 'blaze', 'inferno'],
+    defaultColor: '#ff5500',
+    label: 'FIRE_FLICKER_v1',
+    buildSVG: (color, speed) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" width="200" height="220">
+  <defs>
+    <radialGradient id="fg" cx="50%" cy="80%" r="60%"><stop offset="0%" stop-color="#ffff00" stop-opacity="0.9"/><stop offset="40%" stop-color="${color}"/><stop offset="100%" stop-color="#cc0000" stop-opacity="0"/></radialGradient>
+    <style>
+      .flame { animation: fflicker ${(speed*0.4).toFixed(1)}s ease-in-out infinite; transform-origin:100px 180px; }
+      .flame2 { animation: fflicker ${(speed*0.3).toFixed(1)}s ease-in-out ${(speed*0.15).toFixed(1)}s infinite; transform-origin:100px 180px; }
+      @keyframes fflicker {
+        0%  {transform:scaleY(1) skewX(0deg); filter:drop-shadow(0 0 12px ${color})}
+        25% {transform:scaleY(1.1) skewX(-4deg); filter:drop-shadow(0 0 24px #ff9900)}
+        50% {transform:scaleY(0.92) skewX(3deg); filter:drop-shadow(0 0 16px #ff0000)}
+        75% {transform:scaleY(1.06) skewX(-2deg); filter:drop-shadow(0 0 20px #ffcc00)}
+        100%{transform:scaleY(1) skewX(0deg); filter:drop-shadow(0 0 12px ${color})}
+      }
+    </style>
+  </defs>
+  <g>
+    <ellipse cx="100" cy="195" rx="40" ry="8" fill="${color}" opacity="0.15"/>
+    <path class="flame" d="M100 30 C 80 60, 50 80, 60 120 C 65 140, 75 150, 100 180 C 125 150, 135 140, 140 120 C 150 80, 120 60, 100 30Z" fill="url(#fg)" opacity="0.95"/>
+    <path class="flame2" d="M100 70 C 88 90, 75 105, 82 130 C 86 145, 93 155, 100 170 C 107 155, 114 145, 118 130 C 125 105, 112 90, 100 70Z" fill="#ffff00" opacity="0.6"/>
+  </g>
+</svg>`,
+    rawSVG: (color, speed) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" width="200" height="220">
+  <defs>
+    <radialGradient id="flame-grad" cx="50%" cy="80%" r="60%">
+      <stop offset="0%"   stop-color="#ffff00" stop-opacity="0.9"/>
+      <stop offset="40%"  stop-color="${color}"/>
+      <stop offset="100%" stop-color="#cc0000" stop-opacity="0"/>
+    </radialGradient>
+    <style>
+      .flame {
+        transform-origin: 100px 180px;
+        animation: flicker ${(speed * 0.4).toFixed(1)}s ease-in-out infinite;
+      }
+      @keyframes flicker {
+        0%, 100% {
+          transform: scaleY(1) skewX(0deg);
+          filter: drop-shadow(0 0 12px ${color});
+        }
+        25% {
+          transform: scaleY(1.1) skewX(-4deg);
+          filter: drop-shadow(0 0 24px #ff9900);
+        }
+        50% {
+          transform: scaleY(0.92) skewX(3deg);
+          filter: drop-shadow(0 0 16px #ff0000);
+        }
+        75% {
+          transform: scaleY(1.06) skewX(-2deg);
+          filter: drop-shadow(0 0 20px #ffcc00);
+        }
+      }
+    </style>
+  </defs>
+  <!-- Neon Fire Flame Asset -->
+  <path class="flame"
+    d="M100 30 C 80 60,50 80,60 120 C 65 140,75 150,100 180
+       C 125 150,135 140,140 120 C 150 80,120 60,100 30Z"
+    fill="url(#flame-grad)"
+    opacity="0.95"/>
+  <path class="flame"
+    d="M100 70 C 88 90,75 105,82 130 C 86 145,93 155,100 170
+       C 107 155,114 145,118 130 C 125 105,112 90,100 70Z"
+    fill="#ffff00"
+    opacity="0.6"/>
+</svg>`
+  },
+
+  spiral: {
+    match: ['spiral', 'vortex', 'swirl', 'teal', 'energy', 'flow'],
+    defaultColor: '#00ddcc',
+    label: 'SPIRAL_VORTEX_v1',
+    buildSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <style>
+      .sp-ring { transform-origin:100px 100px; fill:none; stroke:${color}; stroke-linecap:round; }
+      .r1{animation:sp-spin ${(speed*1.2).toFixed(1)}s linear infinite; stroke-dasharray:60 30;}
+      .r2{animation:sp-spin ${(speed*0.9).toFixed(1)}s linear infinite reverse; stroke-dasharray:40 20; opacity:0.7;}
+      .r3{animation:sp-spin ${(speed*0.6).toFixed(1)}s linear infinite; stroke-dasharray:25 15; opacity:0.5;}
+      .r4{animation:sp-spin ${(speed*0.4).toFixed(1)}s linear infinite reverse; stroke-dasharray:15 10; opacity:0.35;}
+      .core{animation:cpulse ${speed}s ease-in-out infinite;}
+      @keyframes sp-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+      @keyframes cpulse{0%,100%{r:6;filter:drop-shadow(0 0 8px ${color})}50%{r:10;filter:drop-shadow(0 0 ${Math.round(glow/3)}px ${color})}}
+    </style>
+    <filter id="sf"><feGaussianBlur stdDeviation="${Math.round(glow/18)}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <g filter="url(#sf)">
+    <circle class="sp-ring r1" cx="100" cy="100" r="78" stroke-width="2"/>
+    <circle class="sp-ring r2" cx="100" cy="100" r="60" stroke-width="2.5"/>
+    <circle class="sp-ring r3" cx="100" cy="100" r="42" stroke-width="3"/>
+    <circle class="sp-ring r4" cx="100" cy="100" r="26" stroke-width="3.5"/>
+    <circle class="core" cx="100" cy="100" r="6" fill="${color}" opacity="0.9"/>
+  </g>
+</svg>`,
+    rawSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <filter id="sf" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="${Math.round(glow/18)}" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <style>
+      .ring {
+        transform-origin: 100px 100px;
+        fill: none;
+        stroke: ${color};
+        stroke-linecap: round;
+        animation: spin var(--dur) linear infinite;
+      }
+      .r1 { --dur: ${(speed * 1.2).toFixed(1)}s; stroke-dasharray: 60 30; stroke-width: 2; }
+      .r2 { --dur: ${(speed * 0.9).toFixed(1)}s; stroke-dasharray: 40 20; stroke-width: 2.5; opacity: 0.7; animation-direction: reverse; }
+      .r3 { --dur: ${(speed * 0.6).toFixed(1)}s; stroke-dasharray: 25 15; stroke-width: 3;   opacity: 0.5; }
+      .r4 { --dur: ${(speed * 0.4).toFixed(1)}s; stroke-dasharray: 15 10; stroke-width: 3.5; opacity: 0.35; animation-direction: reverse; }
+      @keyframes spin {
+        from { transform: rotate(0deg); }
+        to   { transform: rotate(360deg); }
+      }
+    </style>
+  </defs>
+  <!-- Spiral Vortex Asset -->
+  <g filter="url(#sf)">
+    <circle class="ring r1" cx="100" cy="100" r="78"/>
+    <circle class="ring r2" cx="100" cy="100" r="60"/>
+    <circle class="ring r3" cx="100" cy="100" r="42"/>
+    <circle class="ring r4" cx="100" cy="100" r="26"/>
+    <circle cx="100" cy="100" r="7"
+      fill="${color}" opacity="0.9"/>
+  </g>
+</svg>`
+  },
+
+  pulse: {
+    match: ['pulse', 'circle', 'ripple', 'ring', 'blue', 'radar', 'sonar'],
+    defaultColor: '#0088ff',
+    label: 'PULSE_RING_v1',
+    buildSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <style>
+      .ripple{fill:none;stroke:${color};transform-origin:100px 100px;animation:prpulse ${speed}s ease-out infinite;}
+      .r1{} .r2{animation-delay:${(speed*0.33).toFixed(1)}s;} .r3{animation-delay:${(speed*0.66).toFixed(1)}s;}
+      @keyframes prpulse{0%{r:8;opacity:0.9;stroke-width:3}100%{r:85;opacity:0;stroke-width:0.5}}
+      .core-dot{animation:cdot ${(speed*0.7).toFixed(1)}s ease-in-out infinite;}
+      @keyframes cdot{0%,100%{r:10;filter:drop-shadow(0 0 10px ${color})}50%{r:14;filter:drop-shadow(0 0 ${Math.round(glow/3)}px ${color}) drop-shadow(0 0 ${Math.round(glow/2)}px ${color})}}
+    </style>
+    <filter id="pf"><feGaussianBlur stdDeviation="${Math.round(glow/16)}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <g filter="url(#pf)">
+    <circle class="ripple r1" cx="100" cy="100" r="8"/>
+    <circle class="ripple r2" cx="100" cy="100" r="8"/>
+    <circle class="ripple r3" cx="100" cy="100" r="8"/>
+    <circle class="core-dot" cx="100" cy="100" r="10" fill="${color}" opacity="0.9"/>
+  </g>
+</svg>`,
+    rawSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <filter id="pf" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="${Math.round(glow/16)}" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <style>
+      .ripple {
+        fill: none;
+        stroke: ${color};
+        transform-origin: 100px 100px;
+        animation: pulse-out ${speed}s ease-out infinite;
+      }
+      .r2 { animation-delay: ${(speed * 0.33).toFixed(1)}s; }
+      .r3 { animation-delay: ${(speed * 0.66).toFixed(1)}s; }
+      @keyframes pulse-out {
+        0%   { r: 8;  opacity: 0.9; stroke-width: 3; }
+        100% { r: 85; opacity: 0;   stroke-width: 0.5; }
+      }
+      .core {
+        animation: core-beat ${(speed * 0.7).toFixed(1)}s ease-in-out infinite;
+      }
+      @keyframes core-beat {
+        0%, 100% {
+          r: 10;
+          filter: drop-shadow(0 0 10px ${color});
+        }
+        50% {
+          r: 14;
+          filter:
+            drop-shadow(0 0 ${Math.round(glow/3)}px ${color})
+            drop-shadow(0 0 ${Math.round(glow/2)}px ${color});
+        }
+      }
+    </style>
+  </defs>
+  <!-- Pulse Ring Asset -->
+  <g filter="url(#pf)">
+    <circle class="ripple r1" cx="100" cy="100" r="8"/>
+    <circle class="ripple r2" cx="100" cy="100" r="8"/>
+    <circle class="ripple r3" cx="100" cy="100" r="8"/>
+    <circle class="core" cx="100" cy="100" r="10"
+      fill="${color}" opacity="0.9"/>
+  </g>
+</svg>`
+  },
+
+  star: {
+    match: ['star', 'burst', 'starburst', 'purple', 'sparkle', 'sunburst'],
+    defaultColor: '#aa44ff',
+    label: 'STAR_BURST_v1',
+    buildSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <style>
+      .star-body{transform-origin:100px 100px;animation:starrot ${speed}s linear infinite,starglow ${(speed*0.6).toFixed(1)}s ease-in-out infinite;}
+      @keyframes starrot{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+      @keyframes starglow{0%,100%{filter:drop-shadow(0 0 8px ${color})}50%{filter:drop-shadow(0 0 ${Math.round(glow/3)}px ${color}) drop-shadow(0 0 ${Math.round(glow/2)}px ${color})}}
+    </style>
+    <filter id="stf"><feGaussianBlur stdDeviation="${Math.round(glow/16)}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <g filter="url(#stf)">
+    <g class="star-body">
+      <polygon points="100,18 108,75 164,75 118,110 136,166 100,132 64,166 82,110 36,75 92,75" fill="${color}" fill-opacity="0.85" stroke="${color}" stroke-width="1" stroke-linejoin="round"/>
+      <polygon points="100,40 106,72 136,72 112,90 122,122 100,106 78,122 88,90 64,72 94,72" fill="white" opacity="0.15"/>
+    </g>
+    <circle cx="100" cy="100" r="6" fill="white" opacity="0.7"/>
+  </g>
+</svg>`,
+    rawSVG: (color, speed, glow) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <filter id="stf" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="${Math.round(glow/16)}" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <style>
+      .star {
+        transform-origin: 100px 100px;
+        animation:
+          rotate ${speed}s linear infinite,
+          glow ${(speed * 0.6).toFixed(1)}s ease-in-out infinite;
+      }
+      @keyframes rotate {
+        from { transform: rotate(0deg); }
+        to   { transform: rotate(360deg); }
+      }
+      @keyframes glow {
+        0%, 100% {
+          filter: drop-shadow(0 0 8px ${color});
+        }
+        50% {
+          filter:
+            drop-shadow(0 0 ${Math.round(glow/3)}px ${color})
+            drop-shadow(0 0 ${Math.round(glow/2)}px ${color});
+        }
+      }
+    </style>
+  </defs>
+  <!-- Star Burst Asset -->
+  <g filter="url(#stf)">
+    <polygon class="star"
+      points="100,18 108,75 164,75 118,110 136,166 100,132 64,166 82,110 36,75 92,75"
+      fill="${color}" fill-opacity="0.85"
+      stroke="${color}" stroke-width="1"
+      stroke-linejoin="round"/>
+    <circle cx="100" cy="100" r="6"
+      fill="white" opacity="0.7"/>
+  </g>
+</svg>`
+  }
+};
+
+// Color keyword map
+const COLOR_MAP = {
+  emerald:'#00ff88', green:'#00ff88', teal:'#00ddcc', cyan:'#00f5ff',
+  blue:'#0088ff', purple:'#aa44ff', magenta:'#ff00cc', pink:'#ff44aa',
+  red:'#ff2244', orange:'#ff6600', amber:'#ffaa00', gold:'#ffdd00',
+  yellow:'#ffee00', white:'#ffffff', silver:'#aaccdd',
+};
+
+/* ── Match asset type from prompt ── */
+function matchAsset(prompt) {
+  const low = prompt.toLowerCase();
+  for (const [key, asset] of Object.entries(ASSETS)) {
+    if (asset.match.some(kw => low.includes(kw))) return key;
+  }
+  return 'arrow'; // default
+}
+
+function matchColor(prompt) {
+  const low = prompt.toLowerCase();
+  for (const [kw, hex] of Object.entries(COLOR_MAP)) {
+    if (low.includes(kw)) return hex;
+  }
+  return null;
+}
+
+/* ── Compile state ── */
+let currentSVG = '';
+let currentLabel = '';
+let isCompiling = false;
+
+function setLog(lines) {
+  document.getElementById('compile-log').innerHTML =
+    lines.map(l => `<div class="log-line${l.type ? ' '+l.type : ''}">${l.text}</div>`).join('');
+}
+
+async function compile() {
+  if (isCompiling) return;
+  const prompt = document.getElementById('prompt-input').value.trim();
+  if (!prompt) { shakeInput(); return; }
+
+  isCompiling = true;
+  document.getElementById('btn-compile').disabled = true;
+  document.getElementById('ind-prompt').className = 'panel-indicator busy';
+  document.getElementById('ind-code').className = '';
+  document.getElementById('ind-code').style.background = 'var(--amber)';
+  document.getElementById('ind-code').style.boxShadow = '0 0 8px var(--amber)';
+
+  // Phase 1: scan
+  document.getElementById('scan-overlay').classList.add('active');
+  document.getElementById('empty-canvas').style.display = 'none';
+
+  setLog([
+    { text: `> PARSING DESCRIPTOR: "${prompt.slice(0,36)}${prompt.length>36?'...':''}"` },
+    { text: '> MATCHING MOTION ARCHETYPE...' },
+  ]);
+
+  await delay(600);
+  setLog([
+    { text: '> ARCHETYPE RESOLVED ✓' },
+    { text: '> INITIALIZING SVG KERNEL...' },
+    { text: '> COMPILING KEYFRAME SEQUENCES...' },
+  ]);
+
+  await delay(700);
+  setLog([
+    { text: '> KEYFRAMES LOCKED ✓' },
+    { text: '> APPLYING GLOW FILTER PASS...' },
+    { text: '> OPTIMIZING PATH DATA...' },
+  ]);
+
+  await delay(700);
+
+  // Resolve asset
+  const assetKey   = matchAsset(prompt);
+  const asset      = ASSETS[assetKey];
+  const rawColor   = matchColor(prompt);
+  const color      = rawColor || asset.defaultColor;
+  const speed      = parseFloat(document.getElementById('val-speed').textContent);
+  const glow       = parseInt(document.getElementById('val-glow').textContent);
+
+  const svgHTML    = asset.buildSVG(color, speed, glow);
+  const svgRaw     = asset.rawSVG(color, speed, glow);
+  currentSVG       = svgRaw;
+  currentLabel     = asset.label;
+
+  // Phase 2: render
+  document.getElementById('scan-overlay').classList.remove('active');
+  const display = document.getElementById('svg-display');
+  display.innerHTML = `<div style="animation:fadeIn 0.4s ease-out">${svgHTML}</div>`;
+
+  // Stats
+  document.getElementById('asset-info').textContent = `${asset.label} · ${color.toUpperCase()}`;
+  document.getElementById('ind-prompt').className = 'panel-indicator active';
+  document.getElementById('ind-code').style.background = 'var(--green)';
+  document.getElementById('ind-code').style.boxShadow = '0 0 8px var(--green)';
+
+  setLog([
+    { text: '> RENDER COMPLETE ✓' },
+    { text: `> ASSET: ${asset.label}` },
+    { text: `> COLOR: ${color.toUpperCase()} · SPEED: ${speed}s` },
+  ]);
+
+  // Code output
+  renderCodeOutput(svgRaw, color);
+  document.getElementById('btn-export').classList.add('visible');
+  document.getElementById('btn-export').style.display = 'block';
+
+  document.getElementById('btn-compile').disabled = false;
+  isCompiling = false;
+}
+
+/* ── Syntax-highlighted code render ── */
+function renderCodeOutput(svgCode, color) {
+  const lines = svgCode.split('\n');
+  document.getElementById('stat-lines').textContent = lines.length;
+  document.getElementById('stat-chars').textContent = svgCode.length;
+
+  const html = lines.map((line, i) => {
+    const hl = highlightSVG(line);
+    return `<div class="code-line"><span class="line-num">${i+1}</span><span>${hl}</span></div>`;
+  }).join('');
+
+  document.getElementById('code-content').innerHTML = html + `<div class="code-line"><span class="line-num">${lines.length+1}</span><span class="code-cursor"></span></div>`;
+
+  // Animate scroll to top
+  document.getElementById('code-editor').scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function highlightSVG(line) {
+  // Escape HTML first
+  let s = line
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;');
+
+  // Comments
+  s = s.replace(/(&lt;!--.*?--&gt;)/g, '<span class="sy-cmt">$1</span>');
+  // Tags
+  s = s.replace(/(&lt;\/?)([\w-]+)/g, (m,p1,p2) =>
+    `<span class="sy-punc">${p1}</span><span class="sy-tag">${p2}</span>`);
+  s = s.replace(/(&gt;)/g, '<span class="sy-punc">$1</span>');
+  // Attributes
+  s = s.replace(/\b([\w-]+)(=)(&quot;)/g,
+    '<span class="sy-attr">$1</span><span class="sy-punc">=</span><span class="sy-val">&quot;');
+  // Closing quotes
+  s = s.replace(/(&quot;)(?=[^&quot;]*(?:$|\s|&gt;|\/))/g, '$1</span>');
+  // Keywords in style blocks
+  s = s.replace(/\b(animation|transform|filter|opacity|stroke|fill|from|to)\b/g,
+    '<span class="sy-kw">$1</span>');
+  // CSS selectors
+  s = s.replace(/\.([\w-]+)\s*\{/g,
+    '<span class="sy-sel">.$1</span> <span class="sy-punc">{</span>');
+  // Numbers
+  s = s.replace(/\b(\d+\.?\d*)(px|s|%|deg)?\b/g,
+    '<span class="sy-num">$1$2</span>');
+
+  return s;
+}
+
+/* ── Export ── */
+function exportAsset() {
+  if (!currentSVG) return;
+
+  // SVG export
+  const svgBlob = new Blob([currentSVG], { type: 'image/svg+xml' });
+  const svgUrl  = URL.createObjectURL(svgBlob);
+  const a1 = document.createElement('a');
+  a1.href = svgUrl; a1.download = `${currentLabel}.svg`;
+  a1.click(); URL.revokeObjectURL(svgUrl);
+
+  // JSON metadata
+  const meta = {
+    asset: currentLabel,
+    format: 'SVG 1.1',
+    viewBox: '0 0 200 200',
+    compiled: new Date().toISOString(),
+    engine: 'MotionForge AI v4.1.0',
+    svgData: currentSVG
+  };
+  const jsonBlob = new Blob([JSON.stringify(meta, null, 2)], { type: 'application/json' });
+  const jsonUrl  = URL.createObjectURL(jsonBlob);
+  const a2 = document.createElement('a');
+  a2.href = jsonUrl; a2.download = `${currentLabel}.json`;
+  setTimeout(() => { a2.click(); URL.revokeObjectURL(jsonUrl); }, 200);
+
+  showToast('ASSETS EXPORTED ✓');
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2800);
+}
+
+function shakeInput() {
+  const el = document.getElementById('prompt-input');
+  el.style.borderColor = 'var(--red)';
+  el.style.boxShadow = '0 0 0 1px rgba(255,51,102,0.3)';
+  setTimeout(() => {
+    el.style.borderColor = '';
+    el.style.boxShadow = '';
+  }, 600);
+  el.focus();
+}
+
+function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// Keydown compile
+document.getElementById('prompt-input').addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') compile();
+});
+
+// CSS for fadeIn (injected)
+const st = document.createElement('style');
+st.textContent = '@keyframes fadeIn{from{opacity:0;transform:scale(0.9)}to{opacity:1;transform:scale(1)}}';
+document.head.appendChild(st);
+</script>
+</body>
+</html>
